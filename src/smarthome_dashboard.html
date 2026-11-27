@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SmartHome Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/4.3.7/mqtt.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@400;600;800&display=swap');
+
+  :root {
+    --bg: #0a0e1a;
+    --surface: #111827;
+    --surface2: #1a2235;
+    --border: #1e2d45;
+    --accent: #00e5ff;
+    --accent2: #ff6b35;
+    --green: #00ff9d;
+    --red: #ff3b6b;
+    --yellow: #ffd93d;
+    --text: #e0eaff;
+    --muted: #4a6080;
+    --real: #ffd93d;
+  }
+
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Syne', sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* ---- HEADER ---- */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px 32px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(10,14,26,0.95);
+    position: sticky; top:0; z-index:100;
+    backdrop-filter: blur(12px);
+  }
+  .logo { font-size: 1.3rem; font-weight: 800; letter-spacing: 2px; }
+  .logo span { color: var(--accent); }
+  .header-stats { display: flex; gap: 24px; }
+  .stat-chip {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 14px;
+    font-family: 'Space Mono', monospace;
+    font-size: 0.78rem;
+  }
+  .dot { width:8px; height:8px; border-radius:50%; animation: pulse 2s infinite; }
+  .dot.green { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .dot.yellow { background: var(--yellow); box-shadow: 0 0 8px var(--yellow); }
+  .dot.red { background: var(--red); }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+
+  /* ---- MQTT STATUS BAR ---- */
+  #mqtt-bar {
+    padding: 8px 32px;
+    font-family: 'Space Mono', monospace;
+    font-size: 0.72rem;
+    color: var(--muted);
+    border-bottom: 1px solid var(--border);
+    display: flex; gap: 16px; align-items: center;
+  }
+  #mqtt-bar.connected { color: var(--green); }
+  #mqtt-bar.error { color: var(--red); }
+
+  /* ---- LAYOUT ---- */
+  .main-layout {
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    gap: 0;
+    height: calc(100vh - 100px);
+  }
+
+  /* ---- SIDEBAR: NODE_100 REAL ---- */
+  .sidebar {
+    border-right: 1px solid var(--border);
+    padding: 24px;
+    overflow-y: auto;
+    background: var(--surface);
+  }
+  .sidebar-title {
+    font-size: 0.7rem; letter-spacing: 3px; text-transform: uppercase;
+    color: var(--real); margin-bottom: 20px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .real-badge {
+    background: var(--real); color: #000;
+    font-size: 0.6rem; font-weight: 700;
+    padding: 2px 8px; border-radius: 4px; letter-spacing: 1px;
+  }
+
+  .sensor-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 20px; }
+  .sensor-card {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    text-align: center;
+    transition: border-color 0.3s;
+  }
+  .sensor-card.active { border-color: var(--accent); }
+  .sensor-icon { font-size: 1.6rem; margin-bottom: 8px; }
+  .sensor-value {
+    font-family: 'Space Mono', monospace;
+    font-size: 1.4rem; font-weight: 700;
+    color: var(--accent);
+  }
+  .sensor-label { font-size: 0.65rem; color: var(--muted); margin-top: 4px; letter-spacing: 1px; text-transform: uppercase; }
+
+  .pir-card { grid-column: span 2; }
+  .pir-indicator {
+    display: inline-block;
+    width: 14px; height: 14px; border-radius: 50%;
+    background: var(--muted); margin-right: 8px;
+    vertical-align: middle;
+    transition: background 0.3s;
+  }
+  .pir-indicator.active { background: var(--green); box-shadow: 0 0 12px var(--green); }
+
+  /* RELAY CONTROLS */
+  .relay-section { margin-top: 8px; }
+  .relay-title { font-size: 0.7rem; letter-spacing: 2px; color: var(--muted); text-transform: uppercase; margin-bottom: 12px; }
+  .relay-row {
+    display: flex; align-items: center; justify-content: space-between;
+    background: var(--surface2); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 16px; margin-bottom: 8px;
+  }
+  .relay-name { font-size: 0.85rem; }
+  .toggle {
+    position: relative; width: 48px; height: 26px;
+    cursor: pointer;
+  }
+  .toggle input { display: none; }
+  .toggle-track {
+    position: absolute; inset: 0;
+    background: var(--border); border-radius: 13px;
+    transition: background 0.3s;
+  }
+  .toggle input:checked + .toggle-track { background: var(--accent); }
+  .toggle-thumb {
+    position: absolute;
+    top: 3px; left: 3px;
+    width: 20px; height: 20px;
+    background: #fff; border-radius: 50%;
+    transition: transform 0.3s;
+    pointer-events: none;
+  }
+  .toggle input:checked ~ .toggle-thumb { transform: translateX(22px); }
+
+  /* ---- NODE GRID ---- */
+  .node-grid-wrap { overflow-y: auto; padding: 24px; }
+  .grid-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 20px;
+  }
+  .grid-title { font-size: 1.1rem; font-weight: 800; }
+  .search-box {
+    background: var(--surface2); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 14px;
+    color: var(--text); font-family: 'Space Mono', monospace;
+    font-size: 0.78rem; outline: none; width: 200px;
+    transition: border-color 0.2s;
+  }
+  .search-box:focus { border-color: var(--accent); }
+
+  #nodes-container {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 10px;
+  }
+  .node-tile {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    cursor: pointer;
+    transition: border-color 0.2s, transform 0.15s;
+    position: relative;
+    overflow: hidden;
+  }
+  .node-tile:hover { border-color: var(--accent); transform: translateY(-2px); }
+  .node-tile.real { border-color: var(--real); }
+  .node-tile.real::before {
+    content: 'REAL';
+    position: absolute; top: 6px; right: 6px;
+    background: var(--real); color: #000;
+    font-size: 0.55rem; font-weight: 700;
+    padding: 2px 6px; border-radius: 4px;
+  }
+  .node-tile.offline { opacity: 0.4; }
+  .tile-id {
+    font-family: 'Space Mono', monospace;
+    font-size: 0.7rem; color: var(--muted); margin-bottom: 6px;
+  }
+  .tile-room { font-size: 0.8rem; font-weight: 600; margin-bottom: 8px; }
+  .tile-metrics { display: flex; gap: 6px; flex-wrap: wrap; }
+  .metric-pill {
+    background: var(--surface2);
+    border-radius: 6px; padding: 3px 7px;
+    font-family: 'Space Mono', monospace;
+    font-size: 0.68rem; color: var(--accent);
+  }
+  .metric-pill.pir-on { color: var(--green); }
+  .tile-updated {
+    font-size: 0.6rem; color: var(--muted);
+    margin-top: 6px; font-family: 'Space Mono', monospace;
+  }
+
+  /* ---- MODAL ---- */
+  .modal-overlay {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0,0,0,0.7); z-index: 200;
+    align-items: center; justify-content: center;
+    backdrop-filter: blur(4px);
+  }
+  .modal-overlay.open { display: flex; }
+  .modal {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px; padding: 28px; width: 400px;
+    max-width: 90vw;
+  }
+  .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+  .modal-title { font-size: 1rem; font-weight: 700; }
+  .close-btn { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 1.2rem; }
+  .modal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .modal-metric { background: var(--surface2); border-radius: 10px; padding: 14px; text-align: center; }
+  .modal-metric-val { font-family: 'Space Mono', monospace; font-size: 1.3rem; color: var(--accent); }
+  .modal-metric-lbl { font-size: 0.65rem; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; margin-top: 4px; }
+  .modal-relays { margin-top: 16px; }
+
+  /* SCROLLBAR */
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">SMART<span>HOME</span></div>
+  <div class="header-stats">
+    <div class="stat-chip"><div class="dot green" id="dot-online"></div><span id="stat-online">0 Online</span></div>
+    <div class="stat-chip"><div class="dot yellow"></div><span id="stat-total">100 Nodes</span></div>
+    <div class="stat-chip"><div class="dot red" id="dot-motion"></div><span id="stat-motion">0 Motion</span></div>
+  </div>
+</header>
+
+<div id="mqtt-bar">⏳ Connecting to MQTT broker...</div>
+
+<div class="main-layout">
+  <!-- SIDEBAR: NODE THẬT -->
+  <div class="sidebar">
+    <div class="sidebar-title">
+      <span>Node 100 — Hardware</span>
+      <span class="real-badge">LIVE</span>
+    </div>
+
+    <div class="sensor-grid">
+      <div class="sensor-card" id="sc-temp">
+        <div class="sensor-icon">🌡️</div>
+        <div class="sensor-value" id="r-temp">--</div>
+        <div class="sensor-label">Temperature °C</div>
+      </div>
+      <div class="sensor-card" id="sc-humi">
+        <div class="sensor-icon">💧</div>
+        <div class="sensor-value" id="r-humi">--</div>
+        <div class="sensor-label">Humidity %</div>
+      </div>
+      <div class="sensor-card" id="sc-light">
+        <div class="sensor-icon">☀️</div>
+        <div class="sensor-value" id="r-light">--</div>
+        <div class="sensor-label">Light %</div>
+      </div>
+      <div class="sensor-card pir-card" id="sc-pir">
+        <div class="sensor-icon">
+          <span class="pir-indicator" id="r-pir-dot"></span>
+          <span id="r-pir">No Motion</span>
+        </div>
+        <div class="sensor-label">PIR Sensor</div>
+      </div>
+    </div>
+
+    <div class="relay-section">
+      <div class="relay-title">Relay Control</div>
+      <div class="relay-row">
+        <span class="relay-name">⚡ Relay 1</span>
+        <label class="toggle">
+          <input type="checkbox" id="relay1-toggle" onchange="sendRelay(1, this.checked)">
+          <div class="toggle-track"></div>
+          <div class="toggle-thumb"></div>
+        </label>
+      </div>
+      <div class="relay-row">
+        <span class="relay-name">⚡ Relay 2</span>
+        <label class="toggle">
+          <input type="checkbox" id="relay2-toggle" onchange="sendRelay(2, this.checked)">
+          <div class="toggle-track"></div>
+          <div class="toggle-thumb"></div>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- NODE GRID -->
+  <div class="node-grid-wrap">
+    <div class="grid-header">
+      <div class="grid-title">All Nodes (1–99 Simulated)</div>
+      <input class="search-box" type="text" placeholder="Search node / room..." oninput="filterNodes(this.value)">
+    </div>
+    <div id="nodes-container"></div>
+  </div>
+</div>
+
+<!-- MODAL CHI TIẾT NODE -->
+<div class="modal-overlay" id="modal" onclick="closeModal(event)">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title" id="modal-title">Node Details</div>
+      <button class="close-btn" onclick="document.getElementById('modal').classList.remove('open')">✕</button>
+    </div>
+    <div class="modal-grid">
+      <div class="modal-metric"><div class="modal-metric-val" id="m-temp">--</div><div class="modal-metric-lbl">Temperature °C</div></div>
+      <div class="modal-metric"><div class="modal-metric-val" id="m-humi">--</div><div class="modal-metric-lbl">Humidity %</div></div>
+      <div class="modal-metric"><div class="modal-metric-val" id="m-light">--</div><div class="modal-metric-lbl">Light %</div></div>
+      <div class="modal-metric"><div class="modal-metric-val" id="m-pir">--</div><div class="modal-metric-lbl">PIR</div></div>
+    </div>
+    <div class="modal-relays">
+      <div class="relay-title" style="margin-top:16px">Relay Control</div>
+      <div class="relay-row">
+        <span class="relay-name">⚡ Relay 1</span>
+        <label class="toggle">
+          <input type="checkbox" id="m-relay1" onchange="sendRelayNode(1, this.checked)">
+          <div class="toggle-track"></div><div class="toggle-thumb"></div>
+        </label>
+      </div>
+      <div class="relay-row">
+        <span class="relay-name">⚡ Relay 2</span>
+        <label class="toggle">
+          <input type="checkbox" id="m-relay2" onchange="sendRelayNode(2, this.checked)">
+          <div class="toggle-track"></div><div class="toggle-thumb"></div>
+        </label>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ==================== CONFIG ====================
+const MQTT_BROKER = "wss://your-cluster.s1.eu.hivemq.cloud:8884/mqtt";
+const MQTT_USER   = "YOUR_MQTT_USERNAME";
+const MQTT_PASS   = "YOUR_MQTT_PASSWORD";
+const TOTAL_NODES = 100;
+
+// ==================== STATE ====================
+let nodeData = {};     // node_id -> latest data
+let selectedNode = null;
+let mqttClient = null;
+
+// ==================== MQTT ====================
+function connectMQTT() {
+  const bar = document.getElementById('mqtt-bar');
+  bar.textContent = '⏳ Connecting to MQTT...';
+  bar.className = '';
+
+  mqttClient = mqtt.connect(MQTT_BROKER, {
+    username: MQTT_USER,
+    password: MQTT_PASS,
+    clientId: 'dashboard_' + Math.random().toString(16).substr(2, 8),
+    rejectUnauthorized: false
+  });
+
+  mqttClient.on('connect', () => {
+    bar.textContent = '✅ Connected to HiveMQ — Subscribed to smarthome/#';
+    bar.className = 'connected';
+    mqttClient.subscribe('smarthome/+/sensor');
+  });
+
+  mqttClient.on('message', (topic, payload) => {
+    try {
+      const data = JSON.parse(payload.toString());
+      handleNodeData(data);
+    } catch(e) {}
+  });
+
+  mqttClient.on('error', (err) => {
+    bar.textContent = '❌ MQTT Error: ' + err.message;
+    bar.className = 'error';
+  });
+
+  mqttClient.on('offline', () => {
+    bar.textContent = '⚠️ MQTT Offline — Reconnecting...';
+    bar.className = '';
+  });
+}
+
+// ==================== DATA HANDLER ====================
+function handleNodeData(data) {
+  const id = data.node_id;
+  nodeData[id] = { ...data, lastSeen: Date.now() };
+
+  if (id === 'node_100') updateRealNodeUI(data);
+  updateNodeTile(id);
+  updateHeaderStats();
+  if (selectedNode === id) updateModal(data);
+}
+
+// ==================== REAL NODE UI ====================
+function updateRealNodeUI(d) {
+  document.getElementById('r-temp').textContent = d.temperature + '°';
+  document.getElementById('r-humi').textContent = d.humidity + '%';
+  document.getElementById('r-light').textContent = d.light + '%';
+
+  const pirDot = document.getElementById('r-pir-dot');
+  const pirTxt = document.getElementById('r-pir');
+  if (d.pir) {
+    pirDot.classList.add('active');
+    pirTxt.textContent = 'Motion Detected!';
+  } else {
+    pirDot.classList.remove('active');
+    pirTxt.textContent = 'No Motion';
+  }
+
+  document.getElementById('relay1-toggle').checked = !!d.relay1;
+  document.getElementById('relay2-toggle').checked = !!d.relay2;
+}
+
+// ==================== NODE TILE ====================
+function initNodeGrid() {
+  const container = document.getElementById('nodes-container');
+  for (let i = 1; i <= 99; i++) {
+    const id = `node_${String(i).padStart(3,'0')}`;
+    const tile = document.createElement('div');
+    tile.className = 'node-tile offline';
+    tile.id = 'tile-' + id;
+    tile.onclick = () => openModal(id);
+    tile.innerHTML = `
+      <div class="tile-id">${id}</div>
+      <div class="tile-room">Waiting...</div>
+      <div class="tile-metrics"><span class="metric-pill">--°C</span><span class="metric-pill">--%</span></div>
+      <div class="tile-updated">No data</div>
+    `;
+    container.appendChild(tile);
+  }
+}
+
+function updateNodeTile(id) {
+  const tile = document.getElementById('tile-' + id);
+  if (!tile) return;
+  const d = nodeData[id];
+  tile.className = 'node-tile' + (d.real ? ' real' : '');
+  const pirClass = d.pir ? ' pir-on' : '';
+  tile.innerHTML = `
+    <div class="tile-id">${id}</div>
+    <div class="tile-room">${d.room || 'Unknown'}</div>
+    <div class="tile-metrics">
+      <span class="metric-pill">${d.temperature}°C</span>
+      <span class="metric-pill">${d.humidity}%</span>
+      <span class="metric-pill${pirClass}">${d.pir ? '🚶 Motion' : '💡 ' + d.light + '%'}</span>
+    </div>
+    <div class="tile-updated">${new Date(d.lastSeen).toLocaleTimeString()}</div>
+  `;
+}
+
+// ==================== HEADER STATS ====================
+function updateHeaderStats() {
+  const online = Object.keys(nodeData).length;
+  const motion = Object.values(nodeData).filter(d => d.pir).length;
+  document.getElementById('stat-online').textContent = online + ' Online';
+  document.getElementById('stat-motion').textContent = motion + ' Motion';
+}
+
+// ==================== MODAL ====================
+function openModal(id) {
+  selectedNode = id;
+  const d = nodeData[id];
+  document.getElementById('modal-title').textContent = id + (d ? ` — ${d.room}` : '');
+  if (d) updateModal(d);
+  document.getElementById('modal').classList.add('open');
+}
+
+function updateModal(d) {
+  document.getElementById('m-temp').textContent = d.temperature + '°C';
+  document.getElementById('m-humi').textContent = d.humidity + '%';
+  document.getElementById('m-light').textContent = d.light + '%';
+  document.getElementById('m-pir').textContent = d.pir ? '🚶 Motion' : '✅ Clear';
+  document.getElementById('m-relay1').checked = !!d.relay1;
+  document.getElementById('m-relay2').checked = !!d.relay2;
+}
+
+function closeModal(e) {
+  if (e.target.id === 'modal') document.getElementById('modal').classList.remove('open');
+}
+
+// ==================== RELAY CONTROL ====================
+function sendRelay(num, state) {
+  if (!mqttClient) return;
+  const cmd = {}; cmd[`relay${num}`] = state ? 1 : 0;
+  mqttClient.publish('smarthome/node_100/cmd', JSON.stringify(cmd));
+}
+
+function sendRelayNode(num, state) {
+  if (!mqttClient || !selectedNode) return;
+  const cmd = {}; cmd[`relay${num}`] = state ? 1 : 0;
+  mqttClient.publish(`smarthome/${selectedNode}/cmd`, JSON.stringify(cmd));
+}
+
+// ==================== SEARCH ==================== 
+function filterNodes(q) {
+  const tiles = document.querySelectorAll('.node-tile');
+  q = q.toLowerCase();
+  tiles.forEach(tile => {
+    const text = tile.textContent.toLowerCase();
+    tile.style.display = text.includes(q) ? '' : 'none';
+  });
+}
+
+// ==================== INIT ====================
+initNodeGrid();
+connectMQTT();
+</script>
+</body>
+</html>
